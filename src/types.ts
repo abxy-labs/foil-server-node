@@ -280,7 +280,8 @@ export interface SessionHighlight {
   evidence?: SessionHighlightEvidence[];
 }
 
-export interface SessionDecision {
+/** The decision on a session detail from `sessions.get`. */
+export interface SessionDetailDecision {
   event_id: string;
   automation_status: 'automated' | 'human' | 'uncertain';
   risk_score: number;
@@ -487,7 +488,7 @@ export interface SessionDetail {
   client_user_id: string | null;
   client_application_id: string | null;
   client_session_id: string | null;
-  decision: SessionDecision;
+  decision: SessionDetailDecision;
   highlights: SessionHighlight[];
   attribution: SessionAttribution | null;
   web_bot_auth: SessionWebBotAuth | null;
@@ -501,13 +502,132 @@ export interface SessionDetail {
   install_id: string | null;
   visitor_fingerprint: SessionDetailVisitorFingerprint | null;
   connection_fingerprint: SessionConnectionFingerprint;
-  previous_decisions: SessionDecision[];
+  previous_decisions: SessionDetailDecision[];
   request: SessionDetailRequest;
   browser: SessionBrowser;
   device: SessionDevice;
   analysis_coverage: SessionAnalysisCoverage;
   signals_fired: SessionSignalFired[];
   client_telemetry: SessionClientTelemetry;
+}
+
+export type Verdict = 'bot' | 'human' | 'inconclusive';
+
+export type AnomalyLevel = 'clean' | 'notice' | 'elevated' | 'high_risk';
+
+/** Whether a person or automation drove the session. */
+export interface AutomationScore {
+  verdict: Verdict;
+  /** 0-100. */
+  score: number;
+}
+
+export interface AnomalyReason {
+  key: string;
+  label: string;
+}
+
+export interface AnomalySide {
+  level: AnomalyLevel;
+  /** 0-100. */
+  score: number;
+  /** Why this side is raised. Empty when its level is `clean`. */
+  reasons?: AnomalyReason[];
+}
+
+/** How unusual the device and network look, whoever drove the session. */
+export interface AnomalyScore {
+  level: AnomalyLevel;
+  /** 0-100. */
+  score: number;
+  device: AnomalySide;
+  network: AnomalySide;
+}
+
+/** The automation and anomaly decision on a {@link Session}. */
+export interface SessionDecision {
+  event_id: string;
+  phase: 'snapshot' | 'behavioral' | null;
+  /** `true` while Foil may still update the decision as more of the session arrives. */
+  is_provisional: boolean;
+  automation: AutomationScore;
+  anomaly: AnomalyScore;
+  evaluated_at: string;
+}
+
+export interface DeviceCluster {
+  object: 'device_cluster';
+  id: string;
+  /** 0-100. */
+  confidence: number;
+  matched_by: 'visitor_membership' | 'fingerprint' | 'new' | null;
+}
+
+export type SessionHostEnvironment =
+  | 'browser'
+  | 'android-webview'
+  | 'ios-webview'
+  | 'electron'
+  | 'tauri'
+  | 'pwa'
+  | 'in-app-browser'
+  | 'extension'
+  | 'unknown';
+
+export interface SessionEmbed {
+  frame_depth: number;
+  frame_type: 'top' | 'iframe' | 'nested-iframe';
+  cross_origin_parent: boolean;
+  sandbox_flags: string | null;
+  frame_element_accessible: boolean;
+  host_env: SessionHostEnvironment;
+  host_app_hint: string | null;
+  ancestor_origin: string | null;
+}
+
+/**
+ * A Foil session with its automation and anomaly decision. Fields that need a
+ * decision are `null`, or empty lists, until the session has one.
+ */
+export interface Session {
+  session_id: string;
+  created_at: string | null;
+  client_user_id: string | null;
+  client_application_id: string | null;
+  client_session_id: string | null;
+  visitor_fingerprint: SessionDetailVisitorFingerprint | null;
+  device_cluster: DeviceCluster | null;
+  decision: SessionDecision | null;
+  attribution: SessionAttribution | null;
+  web_bot_auth: SessionWebBotAuth | null;
+  highlights: SessionHighlight[];
+  runtime_integrity: SessionRuntimeIntegrity | null;
+  network: SessionNetwork | null;
+  connection_fingerprint: SessionConnectionFingerprint | null;
+  request: SessionDetailRequest | null;
+  browser: SessionBrowser | null;
+  device: SessionDevice | null;
+  embed: SessionEmbed | null;
+  signals_fired: SessionSignalFired[];
+}
+
+/**
+ * The result of `sessions.evaluate`: the session, and whether the result you
+ * waited for is in it. `pending` means the wait ended first; call again.
+ */
+export interface SessionEvaluation extends Session {
+  status: 'ready' | 'pending';
+}
+
+export interface SessionEvaluateParams extends RequestOptions {
+  /** `verdict` (the default) waits for the decision. `fingerprint` returns once the visitor fingerprint is known. */
+  wait_for?: 'fingerprint' | 'verdict';
+  /** How long the API waits, from 0 to 15000 ms. Defaults to 5000. */
+  timeout_ms?: number;
+  /** Saved before the wait starts. Requires the `sessions:update` scope. */
+  client_user_id?: string;
+  client_application_id?: string;
+  client_session_id?: string;
 }
 
 export interface VisitorFingerprintSummary {

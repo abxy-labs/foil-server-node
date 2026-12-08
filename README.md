@@ -54,6 +54,25 @@ console.log(page.has_more, page.next_cursor);
 console.log(session.decision.risk_score, session.highlights[0]?.summary);
 ```
 
+### Evaluate a session
+
+Call `sessions.evaluate` from your server once the page or app sends you its Foil session ID. It returns the session with its automation and anomaly decision, waiting up to `timeout_ms` (5000 by default, 15000 at most) for the decision. Pass `wait_for: "fingerprint"` to return as soon as the visitor fingerprint is known.
+
+```ts
+const evaluation = await client.sessions.evaluate("sid_123", {
+  timeout_ms: 5000,
+  client_user_id: "user_123",
+});
+
+if (evaluation.status === "pending") {
+  // The wait ended before the decision. Call evaluate again.
+} else if (evaluation.decision?.automation.verdict === "bot") {
+  console.log(evaluation.decision.automation.score, evaluation.decision.anomaly.level);
+}
+```
+
+Client identifiers you pass are saved before the wait starts. The SDK extends its HTTP timeout for this call so it does not end before the API's wait does.
+
 ### Sealed token verification
 
 ```ts

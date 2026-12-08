@@ -10,6 +10,7 @@ import type {
   ResourceEnvelope,
   ResourceListEnvelope,
   SessionDetail,
+  SessionEvaluation,
   SessionSummary,
   VisitorFingerprintDetail,
   VisitorFingerprintSummary,
@@ -375,5 +376,104 @@ describe('Foil client', () => {
       field_errors: fixture.error.details?.fields,
       docs_url: fixture.error.docs_url ?? null,
     } satisfies Partial<FoilApiError>);
+  });
+});
+
+describe('sessions.evaluate', () => {
+  const sessionId = 'sid_87wfetm98myh9awj0dpt28a3kc';
+
+  function delayedResponse(body: unknown, delayMs: number) {
+    return createFetchMock((_input, init) => new Promise<Response>((resolve, reject) => {
+      const timer = setTimeout(() => resolve(jsonResponse(body)), delayMs);
+      init?.signal?.addEventListener('abort', () => {
+        clearTimeout(timer);
+        reject(init.signal?.reason);
+      }, { once: true });
+    }));
+  }
+
+  it('posts the options it was given and returns the evaluation', async () => {
+    const fixture = loadFixture<ResourceEnvelope<SessionEvaluation>>('api/sessions/evaluate-ready.json');
+    const fetch = createFetchMock((input, init) => {
+      expect(new URL(String(input)).pathname).toBe(`/v1/sessions/${sessionId}/evaluate`);
+      expect(init?.method).toBe('POST');
+      expect(init?.headers).toMatchObject({
+        Authorization: 'Bearer sk_live_test',
+        'Content-Type': 'application/json',
+      });
+      expect(JSON.parse(String(init?.body))).toEqual({
+        wait_for: 'verdict',
+        timeout_ms: 2000,
+        client_user_id: 'user_123',
+      });
+      return jsonResponse(fixture);
+    });
+
+    const client = new Foil({ secretKey: 'sk_live_test', fetch });
+    const evaluation = await client.sessions.evaluate(sessionId, {
+      wait_for: 'verdict',
+      timeout_ms: 2000,
+      client_user_id: 'user_123',
+      client_session_id: undefined,
+      // A JavaScript caller can pass null; evaluate never clears an identifier.
+      client_application_id: null as unknown as string,
+    });
+
+    expect(evaluation).toEqual(fixture.data);
+    expect(evaluation.status).toBe('ready');
+    expect(evaluation.decision?.automation.verdict).toBe('bot');
+    expect(evaluation.decision?.anomaly.device.reasons?.[0]?.key).toBe('tampering');
+  });
+
+  it('sends an empty object without options', async () => {
+    const fixture = loadFixture<ResourceEnvelope<SessionEvaluation>>('api/sessions/evaluate-pending.json');
+    const fetch = createFetchMock((_input, init) => {
+      expect(init?.body).toBe('{}');
+      return jsonResponse(fixture);
+    });
+
+    const evaluation = await new Foil({ secretKey: 'sk_live_test', fetch }).sessions.evaluate(sessionId);
+    expect(evaluation.status).toBe('pending');
+    expect(evaluation.decision).toBeNull();
+    expect(evaluation.highlights).toEqual([]);
+  });
+
+  it('waits past the client timeout for the long-poll it asked for', async () => {
+    vi.useFakeTimers();
+    try {
+      const fixture = loadFixture<ResourceEnvelope<SessionEvaluation>>('api/sessions/evaluate-ready.json');
+      const client = new Foil({ secretKey: 'sk_live_test', timeoutMs: 1_000, fetch: delayedResponse(fixture, 9_000) });
+      const pending = client.sessions.evaluate(sessionId, { timeout_ms: 5_000 });
+      await vi.advanceTimersByTimeAsync(9_000);
+      await expect(pending).resolves.toMatchObject({ status: 'ready' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('still times out once the long-poll and grace period have passed', async () => {
+    vi.useFakeTimers();
+    try {
+      const fixture = loadFixture<ResourceEnvelope<SessionEvaluation>>('api/sessions/evaluate-ready.json');
+      const client = new Foil({ secretKey: 'sk_live_test', timeoutMs: 1_000, fetch: delayedResponse(fixture, 20_000) });
+      const pending = client.sessions.evaluate(sessionId, { timeout_ms: 0 });
+      const assertion = expect(pending).rejects.toThrow('timed out after 5000ms');
+      await vi.advanceTimersByTimeAsync(5_000);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('surfaces a concurrency rejection as a FoilApiError', async () => {
+    const fixture = loadFixture<ApiErrorEnvelope>('errors/rate-limited.json');
+    const fetch = createFetchMock(() => jsonResponse(fixture, { status: 429, headers: { 'retry-after': '1' } }));
+
+    const error = await new Foil({ secretKey: 'sk_live_test', fetch }).sessions
+      .evaluate(sessionId)
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(FoilApiError);
+    expect(error).toMatchObject({ status: 429, code: 'rate_limit.exceeded' });
   });
 });

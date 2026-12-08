@@ -51,6 +51,7 @@ describe('server SDK contract', () => {
       '/v1/organizations/{organizationId}/webhooks/endpoints/{endpointId}/test',
       '/v1/sessions',
       '/v1/sessions/{sessionId}',
+      '/v1/sessions/{sessionId}/evaluate',
     ]);
   });
 
@@ -141,6 +142,10 @@ describe('server SDK contract', () => {
     });
     expect(spec.paths['/v1/sessions/{sessionId}'].patch).toMatchObject({
       operationId: 'updateSession',
+      tags: ['Sessions'],
+    });
+    expect(spec.paths['/v1/sessions/{sessionId}/evaluate'].post).toMatchObject({
+      operationId: 'evaluateSession',
       tags: ['Sessions'],
     });
     expect(spec.paths['/v1/fingerprints/{visitorId}'].get).toMatchObject({

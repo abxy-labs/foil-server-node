@@ -16,6 +16,8 @@ import type {
   ResourceEnvelope,
   ResourceListEnvelope,
   SessionDetail,
+  SessionEvaluateParams,
+  SessionEvaluation,
   SessionListParams,
   SessionSummary,
   FoilOptions,
@@ -30,6 +32,9 @@ import type {
 
 const DEFAULT_BASE_URL = 'https://api.usefoil.com';
 const DEFAULT_TIMEOUT_MS = 30_000;
+const EVALUATE_DEFAULT_WAIT_MS = 5_000;
+// Room for the response to arrive after the API's long-poll ends.
+const EVALUATE_RESPONSE_GRACE_MS = 5_000;
 const SDK_CLIENT_HEADER = '@abxy/foil-server';
 
 type QueryValue = string | number | boolean | undefined | null;
@@ -40,6 +45,7 @@ interface RequestConfig {
   query?: Record<string, QueryValue>;
   body?: unknown;
   signal?: AbortSignal;
+  timeoutMs?: number;
 }
 
 interface ResolvedOptions {
@@ -130,8 +136,12 @@ function missingSecretKeyError(): FoilConfigurationError {
 class HttpClient {
   constructor(private readonly options: ResolvedOptions) {}
 
+  get timeoutMs(): number {
+    return this.options.timeoutMs;
+  }
+
   async request<T>(config: RequestConfig): Promise<T> {
-    const { signal, cleanup } = createAbortSignal(this.options.timeoutMs, config.signal);
+    const { signal, cleanup } = createAbortSignal(config.timeoutMs ?? this.options.timeoutMs, config.signal);
     try {
       const response = await this.options.fetch(buildUrl(this.options.baseUrl, config.path, config.query), {
         method: config.method ?? 'GET',
@@ -224,6 +234,7 @@ export class Foil {
   readonly sessions: {
     list: (params?: SessionListParams) => Promise<ListResult<SessionSummary>>;
     get: (sessionId: string, options?: RequestOptions) => Promise<SessionDetail>;
+    evaluate: (sessionId: string, params?: SessionEvaluateParams) => Promise<SessionEvaluation>;
     attachClientUser: (sessionId: string, clientUserId: string, options?: RequestOptions) => Promise<SessionDetail>;
     clearClientUser: (sessionId: string, options?: RequestOptions) => Promise<SessionDetail>;
     attachClientApplication: (sessionId: string, clientApplicationId: string, options?: RequestOptions) => Promise<SessionDetail>;
@@ -280,6 +291,21 @@ export class Foil {
         const response = await this.http.request<ResourceEnvelope<SessionDetail>>({
           path: `/v1/sessions/${encodeURIComponent(sessionId)}`,
           signal: options.signal,
+        });
+        return response.data;
+      },
+      evaluate: async (sessionId, params = {}) => {
+        const { signal, ...fields } = params;
+        const body = Object.fromEntries(
+          Object.entries(fields).filter(([, value]) => value !== undefined && value !== null),
+        );
+        const waitMs = params.timeout_ms ?? EVALUATE_DEFAULT_WAIT_MS;
+        const response = await this.http.request<ResourceEnvelope<SessionEvaluation>>({
+          path: `/v1/sessions/${encodeURIComponent(sessionId)}/evaluate`,
+          method: 'POST',
+          body,
+          signal,
+          timeoutMs: Math.max(this.http.timeoutMs, waitMs + EVALUATE_RESPONSE_GRACE_MS),
         });
         return response.data;
       },
