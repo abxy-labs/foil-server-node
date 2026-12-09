@@ -59,6 +59,8 @@ describe('sealed token verification', () => {
     const token = verifyFoilToken(fixture.token, fixture.secretKeys[0]!);
     expect(token).toEqual(fixture.payload);
     expect(token.decision.verdict).toBe('bot');
+    expect(token.decision.automation).toEqual({ verdict: 'bot', score: 97 });
+    expect(token.decision.anomaly?.device.level).toBe('elevated');
     const bot = token.attribution.bot;
     expect(bot?.labels.find((label) => label.kind === 'actor')).toEqual({
       kind: 'actor',

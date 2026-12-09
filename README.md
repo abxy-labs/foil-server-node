@@ -52,7 +52,29 @@ const userSessions = await client.sessions.list({ client_user_id: "user_123" });
 
 console.log(page.has_more, page.next_cursor);
 console.log(session.decision.risk_score, session.highlights[0]?.summary);
+console.log(session.decision.automation?.verdict, session.decision.anomaly?.level);
 ```
+
+Decisions on session detail, the session list, fingerprint activity, sealed tokens and webhooks also carry `automation` and `anomaly` scores. The API omits these fields when split scores are disabled for your organization. When enabled, it returns `null` for an unavailable score.
+
+### Evaluate a session
+
+Call `sessions.evaluate` from your server once the page or app sends you its Foil session ID. It returns the session with its automation and anomaly decision, waiting up to `timeout_ms` (5000 by default, 15000 at most) for the decision. Pass `wait_for: "fingerprint"` to return as soon as the visitor fingerprint is known.
+
+```ts
+const evaluation = await client.sessions.evaluate("sid_123", {
+  timeout_ms: 5000,
+  client_user_id: "user_123",
+});
+
+if (evaluation.status === "pending") {
+  // The wait ended before the decision. Call evaluate again.
+} else if (evaluation.decision?.automation.verdict === "bot") {
+  console.log(evaluation.decision.automation.score, evaluation.decision.anomaly.level);
+}
+```
+
+Passing client identifiers also requires the `sessions:update` scope. The SDK saves string identifiers before the wait starts. Use `sessions.clearClientUser`, `sessions.clearClientApplication`, or `sessions.clearClientSession` to clear an identifier. The SDK allows at least `timeout_ms` plus 10 seconds for the response.
 
 ### Sealed token verification
 
@@ -172,6 +194,21 @@ try {
 }
 ```
 
+For a `429` or `503`, `error.retry_after` holds the `Retry-After` delay in seconds, or `null` when the response had none.
+
 ## Support
 
 If you need help integrating Foil, start with [usefoil.com/docs](https://usefoil.com/docs).
+
+### Feedback
+
+Use a secret key with `feedback:write` to submit and retract feedback or `feedback:read` to list and retrieve it.
+
+```ts
+const item = { target: { session_id: sessionId }, label: { name: 'reviewed' }, external_id: 'review-42' };
+const feedback = await client.feedback.create(item);
+const page = await client.feedback.list({ session_id: sessionId });
+await client.feedback.retract(feedback.id);
+```
+
+Use `client.feedback.batches` to create, append, list, get, or retract a batch. Each create or append accepts up to 10,000 items and 4 MiB. Supply an external ID per item when an append may be retried.

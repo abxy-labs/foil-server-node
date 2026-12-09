@@ -67,6 +67,10 @@ export interface Decision {
     score: number | null;
     verdict: 'none' | 'low' | 'medium' | 'high' | null;
   } | null;
+  /** The automation score. Absent or `null` when the decision has none. */
+  automation?: AutomationScore | null;
+  /** The anomaly score. Absent or `null` when the decision has none. */
+  anomaly?: AnomalyScore | null;
   evaluation_duration_ms: number | null;
   evaluated_at: string;
 }
@@ -280,12 +284,17 @@ export interface SessionHighlight {
   evidence?: SessionHighlightEvidence[];
 }
 
+/** The decision on a session detail from `sessions.get`. */
 export interface SessionDecision {
   event_id: string;
   automation_status: 'automated' | 'human' | 'uncertain';
   risk_score: number;
   evaluation_phase: 'snapshot' | 'behavioral' | null;
   decision_status: 'preliminary' | 'final';
+  /** The automation score. Absent or `null` when the decision has none. */
+  automation?: AutomationScore | null;
+  /** The anomaly score. Absent or `null` when the decision has none. */
+  anomaly?: AnomalyScore | null;
   evaluated_at: string;
 }
 
@@ -510,6 +519,126 @@ export interface SessionDetail {
   client_telemetry: SessionClientTelemetry;
 }
 
+export type Verdict = 'bot' | 'human' | 'inconclusive';
+
+export type AnomalyLevel = 'clean' | 'notice' | 'elevated' | 'high_risk';
+
+/** Whether a person or automation drove the session. */
+export interface AutomationScore {
+  verdict: Verdict;
+  /** 0-100. */
+  score: number;
+}
+
+export interface AnomalyReason {
+  key: string;
+  label: string;
+}
+
+export interface AnomalySide {
+  level: AnomalyLevel;
+  /** 0-100. */
+  score: number;
+  /** Why this side is raised. Empty when its level is `clean`. */
+  reasons?: AnomalyReason[];
+}
+
+/** How unusual the device and network look, whoever drove the session. */
+export interface AnomalyScore {
+  level: AnomalyLevel;
+  /** 0-100. */
+  score: number;
+  device: AnomalySide;
+  network: AnomalySide;
+}
+
+/** The automation and anomaly decision on a {@link Session}. */
+export interface SessionEvaluationDecision {
+  event_id: string;
+  phase: 'snapshot' | 'behavioral' | null;
+  /** `true` while Foil may still update the decision as more of the session arrives. */
+  is_provisional: boolean;
+  automation: AutomationScore;
+  anomaly: AnomalyScore;
+  evaluated_at: string;
+}
+
+export interface DeviceCluster {
+  object: 'device_cluster';
+  id: string;
+  /** 0-100. */
+  confidence: number;
+  matched_by: 'visitor_membership' | 'fingerprint' | 'new' | null;
+}
+
+export type SessionHostEnvironment =
+  | 'browser'
+  | 'android-webview'
+  | 'ios-webview'
+  | 'electron'
+  | 'tauri'
+  | 'pwa'
+  | 'in-app-browser'
+  | 'extension'
+  | 'unknown';
+
+export interface SessionEmbed {
+  frame_depth: number;
+  frame_type: 'top' | 'iframe' | 'nested-iframe';
+  cross_origin_parent: boolean;
+  sandbox_flags: string | null;
+  frame_element_accessible: boolean;
+  host_env: SessionHostEnvironment;
+  host_app_hint: string | null;
+  ancestor_origin: string | null;
+}
+
+/**
+ * A Foil session with its automation and anomaly decision. Fields that need a
+ * decision are `null`, or empty lists, until the session has one.
+ */
+export interface Session {
+  session_id: string;
+  created_at: string | null;
+  client_user_id: string | null;
+  client_application_id: string | null;
+  client_session_id: string | null;
+  visitor_fingerprint: SessionDetailVisitorFingerprint | null;
+  device_cluster: DeviceCluster | null;
+  decision: SessionEvaluationDecision | null;
+  attribution: SessionAttribution | null;
+  web_bot_auth: SessionWebBotAuth | null;
+  highlights: SessionHighlight[];
+  runtime_integrity: SessionRuntimeIntegrity | null;
+  network: SessionNetwork | null;
+  connection_fingerprint: SessionConnectionFingerprint | null;
+  request: SessionDetailRequest | null;
+  browser: SessionBrowser | null;
+  device: SessionDevice | null;
+  embed: SessionEmbed | null;
+  signals_fired: SessionSignalFired[];
+}
+
+/**
+ * The result of `sessions.evaluate`: the session, and whether the result you
+ * waited for is in it. `pending` means the wait ended first; call again.
+ */
+export interface SessionEvaluation extends Session {
+  status: 'ready' | 'pending';
+}
+
+/** Evaluate accepts string identifiers. To clear one, use the corresponding sessions.clearClient* method. */
+export interface SessionEvaluateParams extends RequestOptions {
+  /** `verdict` (the default) waits for the decision. `fingerprint` returns once the visitor fingerprint is known. */
+  wait_for?: 'fingerprint' | 'verdict';
+  /** How long the API waits, from 0 to 15000 ms. Defaults to 5000. */
+  timeout_ms?: number;
+  /** Saved before the wait starts. Requires the `sessions:update` scope. */
+  client_user_id?: string;
+  client_application_id?: string;
+  client_session_id?: string;
+}
+
 export interface VisitorFingerprintSummary {
   object: 'visitor_fingerprint';
   id: string;
@@ -731,7 +860,17 @@ export interface SessionResultPersistedPayload {
   object: 'session_result';
   session: { id: string };
   event: Record<string, unknown>;
-  decision: Record<string, unknown>;
+  decision: {
+    verdict: 'bot' | 'human' | 'inconclusive';
+    risk_score: number;
+    score: number;
+    manipulation: { score: number | null; verdict: string | null } | null;
+    /** The automation score. Absent or `null` when the decision has none. */
+    automation?: AutomationScore | null;
+    /** The anomaly score. Absent or `null` when the decision has none. */
+    anomaly?: AnomalyScore | null;
+    [key: string]: unknown;
+  };
   visitor_fingerprint: { id: string } | null;
   request: Record<string, unknown>;
   score_breakdown: Record<string, unknown>;
@@ -806,4 +945,99 @@ export interface ResourceListEnvelope<T> {
   data: T[];
   pagination: CursorPagination;
   meta: ResponseMeta;
+}
+
+export interface FeedbackTarget {
+  session_id?: string;
+  client_session_id?: string;
+  client_user_id?: string;
+  visitor_id?: string;
+  event_id?: string;
+  occurred_at?: string;
+  time_range?: { from: string; to: string };
+}
+
+export interface FeedbackLabel {
+  name: string;
+  polarity?: 'good' | 'bad' | 'suspicious' | 'neutral';
+  metadata?: Record<string, unknown>;
+}
+
+export interface FeedbackDetection {
+  area: 'overall' | 'automation' | 'device_anomaly' | 'network_anomaly' | 'fingerprint' | 'attribution' | 'other';
+  assessment: 'false_negative' | 'false_positive' | 'misclassified' | 'confirmed';
+  expected?: string;
+  suspected_tool?: string;
+}
+
+export interface FeedbackDefaults {
+  label?: FeedbackLabel;
+  detection_feedback?: FeedbackDetection;
+  confidence?: 'confirmed' | 'high' | 'medium' | 'low';
+  source?: {
+    type: 'manual_review' | 'payment_dispute' | 'automated_rule' | 'user_appeal' | 'internal_test' | 'third_party' | 'other';
+    system?: string;
+  };
+}
+
+export interface FeedbackBatchItem extends FeedbackDefaults {
+  target: FeedbackTarget;
+  external_id?: string;
+  note?: string;
+}
+
+export type CreateFeedbackRequest = FeedbackBatchItem & (
+  { label: FeedbackLabel } | { detection_feedback: FeedbackDetection }
+);
+
+export interface AppendFeedbackRequest {
+  items: FeedbackBatchItem[];
+}
+
+export interface CreateFeedbackBatchRequest extends AppendFeedbackRequest {
+  title?: string;
+  note?: string;
+  external_id?: string;
+  defaults?: FeedbackDefaults;
+}
+
+export interface Feedback extends FeedbackBatchItem {
+  object: 'feedback';
+  id: string;
+  batch_id: string | null;
+  channel: 'api' | 'csv' | 'dashboard';
+  created_at: string;
+  retracted_at: string | null;
+}
+
+export interface FeedbackBatch {
+  object: 'feedback_batch';
+  id: string;
+  title: string | null;
+  note: string | null;
+  external_id: string | null;
+  channel: Feedback['channel'];
+  item_count: number;
+  active_item_count: number;
+  created_at: string;
+  retracted_at: string | null;
+}
+
+export interface FeedbackBatchListParams extends RequestOptions {
+  include_retracted?: boolean;
+  since?: string;
+  until?: string;
+  limit?: number;
+  cursor?: string;
+}
+
+export interface FeedbackListParams extends FeedbackBatchListParams {
+  session_id?: string;
+  client_session_id?: string;
+  client_user_id?: string;
+  visitor_id?: string;
+  batch_id?: string;
+  label?: string;
+  area?: FeedbackDetection['area'];
+  assessment?: FeedbackDetection['assessment'];
 }
