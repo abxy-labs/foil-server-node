@@ -23,6 +23,8 @@ export class FoilApiError extends Error {
   readonly request_id: string | null;
   readonly field_errors: FoilFieldError[];
   readonly docs_url: string | null;
+  /** Seconds from the `Retry-After` header, or `null` when the response had none. */
+  readonly retry_after: number | null;
   readonly body: ApiErrorBody | ApiErrorEnvelope | unknown;
 
   constructor(options: {
@@ -32,6 +34,7 @@ export class FoilApiError extends Error {
     request_id?: string | null;
     field_errors?: FoilFieldError[];
     docs_url?: string | null;
+    retry_after?: number | null;
     body?: ApiErrorBody | ApiErrorEnvelope | unknown;
   }) {
     super(options.message);
@@ -41,6 +44,7 @@ export class FoilApiError extends Error {
     this.request_id = options.request_id ?? null;
     this.field_errors = options.field_errors ?? [];
     this.docs_url = options.docs_url ?? null;
+    this.retry_after = options.retry_after ?? null;
     this.body = options.body;
   }
 }

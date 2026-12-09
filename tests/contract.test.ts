@@ -36,6 +36,11 @@ describe('server SDK contract', () => {
   it('contains only the supported public server paths', () => {
     const paths = Object.keys(spec.paths).sort();
     expect(paths).toEqual([
+      '/v1/feedback',
+      '/v1/feedback/batches',
+      '/v1/feedback/batches/{batchId}',
+      '/v1/feedback/batches/{batchId}/items',
+      '/v1/feedback/{feedbackId}',
       '/v1/fingerprints',
       '/v1/fingerprints/{visitorId}',
       '/v1/organizations',
@@ -51,6 +56,7 @@ describe('server SDK contract', () => {
       '/v1/organizations/{organizationId}/webhooks/endpoints/{endpointId}/test',
       '/v1/sessions',
       '/v1/sessions/{sessionId}',
+      '/v1/sessions/{sessionId}/evaluate',
     ]);
   });
 
@@ -141,6 +147,10 @@ describe('server SDK contract', () => {
     });
     expect(spec.paths['/v1/sessions/{sessionId}'].patch).toMatchObject({
       operationId: 'updateSession',
+      tags: ['Sessions'],
+    });
+    expect(spec.paths['/v1/sessions/{sessionId}/evaluate'].post).toMatchObject({
+      operationId: 'evaluateSession',
       tags: ['Sessions'],
     });
     expect(spec.paths['/v1/fingerprints/{visitorId}'].get).toMatchObject({

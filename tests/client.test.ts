@@ -10,6 +10,7 @@ import type {
   ResourceEnvelope,
   ResourceListEnvelope,
   SessionDetail,
+  SessionEvaluation,
   SessionSummary,
   VisitorFingerprintDetail,
   VisitorFingerprintSummary,
@@ -375,5 +376,188 @@ describe('Foil client', () => {
       field_errors: fixture.error.details?.fields,
       docs_url: fixture.error.docs_url ?? null,
     } satisfies Partial<FoilApiError>);
+  });
+});
+
+describe('sessions.evaluate', () => {
+  const sessionId = 'sid_87wfetm98myh9awj0dpt28a3kc';
+
+  function delayedResponse(body: unknown, delayMs: number) {
+    return createFetchMock((_input, init) => new Promise<Response>((resolve, reject) => {
+      const timer = setTimeout(() => resolve(jsonResponse(body)), delayMs);
+      init?.signal?.addEventListener('abort', () => {
+        clearTimeout(timer);
+        reject(init.signal?.reason);
+      }, { once: true });
+    }));
+  }
+
+  it('posts the options it was given and returns the evaluation', async () => {
+    const fixture = loadFixture<ResourceEnvelope<SessionEvaluation>>('api/sessions/evaluate-ready.json');
+    const fetch = createFetchMock((input, init) => {
+      expect(new URL(String(input)).pathname).toBe(`/v1/sessions/${sessionId}/evaluate`);
+      expect(init?.method).toBe('POST');
+      expect(init?.headers).toMatchObject({
+        Authorization: 'Bearer sk_live_test',
+        'Content-Type': 'application/json',
+      });
+      expect(JSON.parse(String(init?.body))).toEqual({
+        wait_for: 'verdict',
+        timeout_ms: 2000,
+        client_user_id: 'user_123',
+      });
+      return jsonResponse(fixture);
+    });
+
+    const client = new Foil({ secretKey: 'sk_live_test', fetch });
+    const evaluation = await client.sessions.evaluate(sessionId, {
+      wait_for: 'verdict',
+      timeout_ms: 2000,
+      client_user_id: 'user_123',
+      client_session_id: undefined,
+      // A JavaScript caller can pass null; evaluate never clears an identifier.
+      client_application_id: null as unknown as string,
+    });
+
+    expect(evaluation).toEqual(fixture.data);
+    expect(evaluation.status).toBe('ready');
+    expect(evaluation.decision?.automation.verdict).toBe('bot');
+    expect(evaluation.decision?.anomaly.device.reasons?.[0]?.key).toBe('tampering');
+  });
+
+  it('sends an empty object without options', async () => {
+    const fixture = loadFixture<ResourceEnvelope<SessionEvaluation>>('api/sessions/evaluate-pending.json');
+    const fetch = createFetchMock((_input, init) => {
+      expect(init?.body).toBe('{}');
+      return jsonResponse(fixture);
+    });
+
+    const evaluation = await new Foil({ secretKey: 'sk_live_test', fetch }).sessions.evaluate(sessionId);
+    expect(evaluation.status).toBe('pending');
+    expect(evaluation.decision).toBeNull();
+    expect(evaluation.highlights).toEqual([]);
+  });
+
+  it('waits past the client timeout for the long-poll it asked for', async () => {
+    vi.useFakeTimers();
+    try {
+      const fixture = loadFixture<ResourceEnvelope<SessionEvaluation>>('api/sessions/evaluate-ready.json');
+      const client = new Foil({ secretKey: 'sk_live_test', timeoutMs: 1_000, fetch: delayedResponse(fixture, 9_000) });
+      const pending = client.sessions.evaluate(sessionId, { timeout_ms: 5_000 });
+      await vi.advanceTimersByTimeAsync(9_000);
+      await expect(pending).resolves.toMatchObject({ status: 'ready' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('still times out once the long-poll and grace period have passed', async () => {
+    vi.useFakeTimers();
+    try {
+      const fixture = loadFixture<ResourceEnvelope<SessionEvaluation>>('api/sessions/evaluate-ready.json');
+      const client = new Foil({ secretKey: 'sk_live_test', timeoutMs: 1_000, fetch: delayedResponse(fixture, 20_000) });
+      const pending = client.sessions.evaluate(sessionId, { timeout_ms: 0 });
+      const assertion = expect(pending).rejects.toThrow('timed out after 5000ms');
+      await vi.advanceTimersByTimeAsync(5_000);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('surfaces a concurrency rejection as a FoilApiError', async () => {
+    const fixture = loadFixture<ApiErrorEnvelope>('errors/rate-limited.json');
+    const fetch = createFetchMock(() => jsonResponse(fixture, { status: 429, headers: { 'retry-after': '1' } }));
+
+    const error = await new Foil({ secretKey: 'sk_live_test', fetch }).sessions
+      .evaluate(sessionId)
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(FoilApiError);
+    expect(error).toMatchObject({ status: 429, code: 'rate_limit.exceeded' });
+  });
+});
+
+describe('automation and anomaly scores', () => {
+  it('passes the scores through on session detail and the session list', async () => {
+    const detail = loadFixture<ResourceEnvelope<SessionDetail>>('api/sessions/detail.json');
+    const list = loadFixture<ResourceListEnvelope<SessionSummary>>('api/sessions/list.json');
+    const automation = { verdict: 'bot' as const, score: 94 };
+    const anomaly = {
+      level: 'elevated' as const,
+      score: 71,
+      device: { level: 'elevated' as const, score: 71, reasons: [{ key: 'tampering', label: 'Browser or app surfaces were modified' }] },
+      network: { level: 'clean' as const, score: 4, reasons: [] },
+    };
+    detail.data.decision = { ...detail.data.decision, automation, anomaly };
+    list.data[0]!.latest_decision = { ...list.data[0]!.latest_decision, automation, anomaly: null };
+    const fetch = createFetchMock((input) => (
+      new URL(String(input)).pathname === '/v1/sessions' ? jsonResponse(list) : jsonResponse(detail)
+    ));
+    const client = new Foil({ secretKey: 'sk_live_test', fetch });
+
+    const session = await client.sessions.get('sid_87wfetm98myh9awj0dpt28a3kc');
+    expect(session.decision.automation?.verdict).toBe('bot');
+    expect(session.decision.anomaly?.device.reasons?.[0]?.key).toBe('tampering');
+
+    const page = await client.sessions.list();
+    expect(page.items[0]!.latest_decision.automation?.score).toBe(94);
+    expect(page.items[0]!.latest_decision.anomaly).toBeNull();
+  });
+});
+
+describe('FoilApiError.retry_after', () => {
+  const fixture = loadFixture<ApiErrorEnvelope>('errors/rate-limited.json');
+
+  it('reads the Retry-After header in seconds', async () => {
+    const fetch = createFetchMock(() => jsonResponse(fixture, { status: 429, headers: { 'retry-after': '2' } }));
+    const error = await new Foil({ secretKey: 'sk_live_test', fetch }).sessions.get('sid_1').catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ status: 429, retry_after: 2 });
+  });
+
+  it('is null without the header or with a date', async () => {
+    for (const headers of [{}, { 'retry-after': 'Wed, 21 Oct 2026 07:28:00 GMT' }] as Record<string, string>[]) {
+      const fetch = createFetchMock(() => jsonResponse(fixture, { status: 503, headers }));
+      const error = await new Foil({ secretKey: 'sk_live_test', fetch }).sessions.get('sid_1').catch((caught: unknown) => caught);
+      expect(error).toMatchObject({ status: 503, retry_after: null });
+    }
+  });
+});
+
+describe('feedback', () => {
+  it('sends all nine operations and preserves list pagination', async () => {
+    const item = { target: { session_id: 'sid_example' }, label: { name: 'reviewed' } };
+    const id = 'example/id';
+    const expected = [
+      ['POST', '/v1/feedback', 'item'],
+      ['GET', '/v1/feedback?include_retracted=false&cursor=c', 'items'],
+      ['GET', '/v1/feedback/example%2Fid', 'item'],
+      ['DELETE', '/v1/feedback/example%2Fid', 'item-retracted'],
+      ['POST', '/v1/feedback/batches', 'batch'],
+      ['POST', '/v1/feedback/batches/example%2Fid/items', 'batch'],
+      ['GET', '/v1/feedback/batches?limit=1', 'batches'],
+      ['GET', '/v1/feedback/batches/example%2Fid', 'batch'],
+      ['DELETE', '/v1/feedback/batches/example%2Fid', 'batch-retracted'],
+    ];
+    let calls = 0;
+    const fetch = createFetchMock((input, init) => {
+      const [method, path, fixture] = expected[calls++];
+      expect([init?.method, String(input)]).toEqual([method, 'https://api.usefoil.com' + path]);
+      if (method === 'POST') {
+        expect(JSON.parse(String(init?.body))).toEqual(path === '/v1/feedback' ? item : { items: [item] });
+      }
+      return jsonResponse(loadFixture('api/feedback/' + fixture + '.json'));
+    });
+    const { feedback } = new Foil({ secretKey: 'sk_test', fetch });
+    expect((await feedback.create(item)).object).toBe('feedback');
+    expect((await feedback.list({ include_retracted: false, cursor: 'c' })).items).toHaveLength(1);
+    await feedback.get(id);
+    expect((await feedback.retract(id)).retracted_at).toBeTruthy();
+    await feedback.batches.create({ items: [item] });
+    await feedback.batches.append(id, { items: [item] });
+    expect((await feedback.batches.list({ limit: 1 })).has_more).toBe(false);
+    await feedback.batches.get(id);
+    expect((await feedback.batches.retract(id)).active_item_count).toBe(0);
+    expect(calls).toBe(9);
   });
 });

@@ -1,5 +1,12 @@
 import { FoilApiError, FoilConfigurationError } from './errors.js';
 import type {
+  AppendFeedbackRequest,
+  CreateFeedbackBatchRequest,
+  CreateFeedbackRequest,
+  Feedback,
+  FeedbackBatch,
+  FeedbackListParams,
+  FeedbackBatchListParams,
   ApiKey,
   ApiKeyListParams,
   CreateApiKeyRequest,
@@ -16,6 +23,8 @@ import type {
   ResourceEnvelope,
   ResourceListEnvelope,
   SessionDetail,
+  SessionEvaluateParams,
+  SessionEvaluation,
   SessionListParams,
   SessionSummary,
   FoilOptions,
@@ -30,6 +39,9 @@ import type {
 
 const DEFAULT_BASE_URL = 'https://api.usefoil.com';
 const DEFAULT_TIMEOUT_MS = 30_000;
+const EVALUATE_DEFAULT_WAIT_MS = 5_000;
+// Room for the response to arrive after the API's long-poll ends.
+const EVALUATE_RESPONSE_GRACE_MS = 5_000;
 const SDK_CLIENT_HEADER = '@abxy/foil-server';
 
 type QueryValue = string | number | boolean | undefined | null;
@@ -40,6 +52,7 @@ interface RequestConfig {
   query?: Record<string, QueryValue>;
   body?: unknown;
   signal?: AbortSignal;
+  timeoutMs?: number;
 }
 
 interface ResolvedOptions {
@@ -104,6 +117,11 @@ function createAbortSignal(timeoutMs: number, signal?: AbortSignal) {
   };
 }
 
+function parseRetryAfter(value: string | null): number | null {
+  if (value === null || !/^\d+$/.test(value.trim())) return null;
+  return Number.parseInt(value.trim(), 10);
+}
+
 function isApiErrorEnvelope(value: unknown): value is ApiErrorEnvelope {
   return typeof value === 'object'
     && value !== null
@@ -130,8 +148,12 @@ function missingSecretKeyError(): FoilConfigurationError {
 class HttpClient {
   constructor(private readonly options: ResolvedOptions) {}
 
+  get timeoutMs(): number {
+    return this.options.timeoutMs;
+  }
+
   async request<T>(config: RequestConfig): Promise<T> {
-    const { signal, cleanup } = createAbortSignal(this.options.timeoutMs, config.signal);
+    const { signal, cleanup } = createAbortSignal(config.timeoutMs ?? this.options.timeoutMs, config.signal);
     try {
       const response = await this.options.fetch(buildUrl(this.options.baseUrl, config.path, config.query), {
         method: config.method ?? 'GET',
@@ -145,6 +167,7 @@ class HttpClient {
 
       if (!response.ok) {
         const requestId = response.headers.get('x-request-id');
+        const retryAfter = parseRetryAfter(response.headers.get('retry-after'));
         if (isApiErrorEnvelope(payload)) {
           throw new FoilApiError({
             status: response.status,
@@ -153,6 +176,7 @@ class HttpClient {
             request_id: requestId ?? payload.error.request_id ?? null,
             field_errors: payload.error.details?.fields ?? [],
             docs_url: payload.error.docs_url ?? null,
+            retry_after: retryAfter,
             body: payload,
           });
         }
@@ -162,6 +186,7 @@ class HttpClient {
           code: 'request.failed',
           message: response.statusText || 'Foil request failed.',
           request_id: requestId,
+          retry_after: retryAfter,
           body: payload,
         });
       }
@@ -221,9 +246,24 @@ async function* iterateCursor<T, TParams extends { cursor?: string } & RequestOp
 export class Foil {
   private readonly http: HttpClient;
 
+  readonly feedback: {
+    create: (body: CreateFeedbackRequest, options?: RequestOptions) => Promise<Feedback>;
+    list: (params?: FeedbackListParams) => Promise<ListResult<Feedback>>;
+    get: (id: string, options?: RequestOptions) => Promise<Feedback>;
+    retract: (id: string, options?: RequestOptions) => Promise<Feedback>;
+    batches: {
+      create: (body: CreateFeedbackBatchRequest, options?: RequestOptions) => Promise<FeedbackBatch>;
+      append: (id: string, body: AppendFeedbackRequest, options?: RequestOptions) => Promise<FeedbackBatch>;
+      list: (params?: FeedbackBatchListParams) => Promise<ListResult<FeedbackBatch>>;
+      get: (id: string, options?: RequestOptions) => Promise<FeedbackBatch>;
+      retract: (id: string, options?: RequestOptions) => Promise<FeedbackBatch>;
+    };
+  };
+
   readonly sessions: {
     list: (params?: SessionListParams) => Promise<ListResult<SessionSummary>>;
     get: (sessionId: string, options?: RequestOptions) => Promise<SessionDetail>;
+    evaluate: (sessionId: string, params?: SessionEvaluateParams) => Promise<SessionEvaluation>;
     attachClientUser: (sessionId: string, clientUserId: string, options?: RequestOptions) => Promise<SessionDetail>;
     clearClientUser: (sessionId: string, options?: RequestOptions) => Promise<SessionDetail>;
     attachClientApplication: (sessionId: string, clientApplicationId: string, options?: RequestOptions) => Promise<SessionDetail>;
@@ -266,6 +306,27 @@ export class Foil {
   constructor(options: FoilOptions = {}) {
     this.http = new HttpClient(resolveOptions(options));
 
+    const feedbackPath = '/v1/feedback';
+    const batchPath = feedbackPath + '/batches';
+    const resource = async <T>(config: RequestConfig) =>
+      (await this.http.request<ResourceEnvelope<T>>(config)).data;
+    const list = async <T>(path: string, { signal, ...query }: FeedbackListParams) =>
+      normalizeListEnvelope(await this.http.request<ResourceListEnvelope<T>>({ path, signal, query }));
+
+    this.feedback = {
+      create: (body, options) => resource({ path: feedbackPath, method: 'POST', body, signal: options?.signal }),
+      list: (params = {}) => list(feedbackPath, params),
+      get: (id, options) => resource({ path: feedbackPath + '/' + encodeURIComponent(id), signal: options?.signal }),
+      retract: (id, options) => resource({ path: feedbackPath + '/' + encodeURIComponent(id), method: 'DELETE', signal: options?.signal }),
+      batches: {
+        create: (body, options) => resource({ path: batchPath, method: 'POST', body, signal: options?.signal }),
+        append: (id, body, options) => resource({ path: batchPath + '/' + encodeURIComponent(id) + '/items', method: 'POST', body, signal: options?.signal }),
+        list: (params = {}) => list(batchPath, params),
+        get: (id, options) => resource({ path: batchPath + '/' + encodeURIComponent(id), signal: options?.signal }),
+        retract: (id, options) => resource({ path: batchPath + '/' + encodeURIComponent(id), method: 'DELETE', signal: options?.signal }),
+      },
+    };
+
     this.sessions = {
       list: async (params = {}) => {
         const { signal, ...query } = params;
@@ -280,6 +341,21 @@ export class Foil {
         const response = await this.http.request<ResourceEnvelope<SessionDetail>>({
           path: `/v1/sessions/${encodeURIComponent(sessionId)}`,
           signal: options.signal,
+        });
+        return response.data;
+      },
+      evaluate: async (sessionId, params = {}) => {
+        const { signal, ...fields } = params;
+        const body = Object.fromEntries(
+          Object.entries(fields).filter(([, value]) => value !== undefined && value !== null),
+        );
+        const waitMs = params.timeout_ms ?? EVALUATE_DEFAULT_WAIT_MS;
+        const response = await this.http.request<ResourceEnvelope<SessionEvaluation>>({
+          path: `/v1/sessions/${encodeURIComponent(sessionId)}/evaluate`,
+          method: 'POST',
+          body,
+          signal,
+          timeoutMs: Math.max(this.http.timeoutMs, waitMs + EVALUATE_RESPONSE_GRACE_MS),
         });
         return response.data;
       },
