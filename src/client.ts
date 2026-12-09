@@ -41,7 +41,7 @@ const DEFAULT_BASE_URL = 'https://api.usefoil.com';
 const DEFAULT_TIMEOUT_MS = 30_000;
 const EVALUATE_DEFAULT_WAIT_MS = 5_000;
 // Room for the response to arrive after the API's long-poll ends.
-const EVALUATE_RESPONSE_GRACE_MS = 5_000;
+const EVALUATE_RESPONSE_GRACE_MS = 10_000;
 const SDK_CLIENT_HEADER = '@abxy/foil-server';
 
 type QueryValue = string | number | boolean | undefined | null;

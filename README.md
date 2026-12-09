@@ -55,7 +55,7 @@ console.log(session.decision.risk_score, session.highlights[0]?.summary);
 console.log(session.decision.automation?.verdict, session.decision.anomaly?.level);
 ```
 
-Decisions on session detail, the session list, fingerprint activity, sealed tokens and webhooks also carry `automation` and `anomaly` scores. Each is `null`, or absent in older responses, when the decision has no stored score.
+Decisions on session detail, the session list, fingerprint activity, sealed tokens and webhooks also carry `automation` and `anomaly` scores. The API omits these fields when split scores are disabled for your organization. When enabled, it returns `null` for an unavailable score.
 
 ### Evaluate a session
 
@@ -74,7 +74,7 @@ if (evaluation.status === "pending") {
 }
 ```
 
-Client identifiers you pass are saved before the wait starts. The SDK extends its HTTP timeout for this call so it does not end before the API's wait does.
+Passing client identifiers also requires the `sessions:update` scope. The SDK saves string identifiers before the wait starts. Use `sessions.clearClientUser`, `sessions.clearClientApplication`, or `sessions.clearClientSession` to clear an identifier. The SDK allows at least `timeout_ms` plus 10 seconds for the response.
 
 ### Sealed token verification
 

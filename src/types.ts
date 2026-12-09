@@ -627,6 +627,7 @@ export interface SessionEvaluation extends Session {
   status: 'ready' | 'pending';
 }
 
+/** Evaluate accepts string identifiers. To clear one, use the corresponding sessions.clearClient* method. */
 export interface SessionEvaluateParams extends RequestOptions {
   /** `verdict` (the default) waits for the decision. `fingerprint` returns once the visitor fingerprint is known. */
   wait_for?: 'fingerprint' | 'verdict';

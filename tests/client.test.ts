@@ -442,9 +442,9 @@ describe('sessions.evaluate', () => {
     vi.useFakeTimers();
     try {
       const fixture = loadFixture<ResourceEnvelope<SessionEvaluation>>('api/sessions/evaluate-ready.json');
-      const client = new Foil({ secretKey: 'sk_live_test', timeoutMs: 1_000, fetch: delayedResponse(fixture, 9_000) });
+      const client = new Foil({ secretKey: 'sk_live_test', timeoutMs: 1_000, fetch: delayedResponse(fixture, 12_000) });
       const pending = client.sessions.evaluate(sessionId, { timeout_ms: 5_000 });
-      await vi.advanceTimersByTimeAsync(9_000);
+      await vi.advanceTimersByTimeAsync(12_000);
       await expect(pending).resolves.toMatchObject({ status: 'ready' });
     } finally {
       vi.useRealTimers();
@@ -457,8 +457,8 @@ describe('sessions.evaluate', () => {
       const fixture = loadFixture<ResourceEnvelope<SessionEvaluation>>('api/sessions/evaluate-ready.json');
       const client = new Foil({ secretKey: 'sk_live_test', timeoutMs: 1_000, fetch: delayedResponse(fixture, 20_000) });
       const pending = client.sessions.evaluate(sessionId, { timeout_ms: 0 });
-      const assertion = expect(pending).rejects.toThrow('timed out after 5000ms');
-      await vi.advanceTimersByTimeAsync(5_000);
+      const assertion = expect(pending).rejects.toThrow('timed out after 10000ms');
+      await vi.advanceTimersByTimeAsync(10_000);
       await assertion;
     } finally {
       vi.useRealTimers();
