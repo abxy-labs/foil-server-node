@@ -5,6 +5,7 @@ import {
   verifyAndParseWebhookEvent,
   verifyWebhookSignature,
 } from '../src/webhooks.js';
+import type { SessionResultPersistedPayload, WebhookEventEnvelope } from '../src/types.js';
 import { loadFixture } from './helpers.js';
 
 interface WebhookSignatureFixture {
@@ -74,6 +75,45 @@ describe('webhook helpers', () => {
     });
     expect(parseWebhookEvent(Buffer.from(fixture.raw_body, 'utf8')).type).toBe('session.result.persisted');
     expect(parseWebhookEvent(JSON.parse(fixture.raw_body)).type).toBe('session.result.persisted');
+  });
+
+  it('parses a split-only session.result.persisted decision without the legacy fields', () => {
+    const decision: SessionResultPersistedPayload['decision'] = {
+      automation: { verdict: 'bot', score: 97 },
+      anomaly: {
+        level: 'elevated',
+        score: 72,
+        device: { level: 'elevated', score: 72 },
+        network: { level: 'notice', score: 31 },
+      },
+    };
+    const rawBody = JSON.stringify({
+      id: 'wevt_0123456789abcdef0123456789abcdef',
+      object: 'webhook_event',
+      type: 'session.result.persisted',
+      created: '2026-03-24T20:00:05.000Z',
+      data: {
+        object: 'session_result',
+        session: { id: 'sid_0123456789abcdefghjkmnpqrs' },
+        event: { id: 'evt_23456789abcdefghjkmnpqrstv', phase: 'behavioral', is_provisional: false },
+        decision,
+        visitor_fingerprint: null,
+        request: {},
+        score_breakdown: {},
+        signals: [],
+        attribution: {},
+      },
+    });
+    const signature = createHmac('sha256', fixture.secret).update(`${fixture.timestamp}.${rawBody}`).digest('hex');
+
+    const event = verifyAndParseWebhookEvent(verifyInput({ rawBody, signature })) as WebhookEventEnvelope<SessionResultPersistedPayload>;
+    expect(event.data.decision).toEqual(decision);
+    for (const field of ['verdict', 'risk_score', 'score', 'manipulation']) {
+      expect(event.data.decision).not.toHaveProperty(field);
+    }
+    expect(event.data.decision.risk_score).toBeUndefined();
+    expect(event.data.decision.automation?.verdict).toBe('bot');
+    expect(event.data.decision.anomaly?.network.level).toBe('notice');
   });
 
   it('parses webhook.test events', () => {

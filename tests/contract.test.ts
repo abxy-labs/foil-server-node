@@ -140,6 +140,26 @@ describe('server SDK contract', () => {
     expect(schemas.CollectBatchResponse).toBeUndefined();
   });
 
+  it('keeps the legacy decision fields optional and deprecated for split-only organizations', () => {
+    const schemas = spec.components.schemas;
+    const webhookDecision = (schemas.SessionResultPersistedPayload.properties?.decision ?? {}) as {
+      required?: string[];
+      properties?: Record<string, { deprecated?: boolean }>;
+    };
+    const legacy: Array<[string, { required?: string[]; properties?: Record<string, unknown> }, string[]]> = [
+      ['Decision', schemas.Decision, ['verdict', 'risk_score', 'manipulation']],
+      ['SessionDetailDecision', schemas.SessionDetailDecision, ['automation_status', 'risk_score']],
+      ['SessionResultPersistedPayload.decision', webhookDecision, ['verdict', 'risk_score', 'score', 'manipulation']],
+    ];
+
+    for (const [name, schema, fields] of legacy) {
+      for (const field of fields) {
+        expect(schema.required ?? [], `${name}.${field}`).not.toContain(field);
+        expect((schema.properties?.[field] as { deprecated?: boolean } | undefined)?.deprecated, `${name}.${field}`).toBe(true);
+      }
+    }
+  });
+
   it('records stable operation ids and tags for the public server surface', () => {
     expect(spec.paths['/v1/sessions'].get).toMatchObject({
       operationId: 'listSessions',

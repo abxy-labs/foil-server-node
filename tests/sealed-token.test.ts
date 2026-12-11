@@ -75,6 +75,21 @@ describe('sealed token verification', () => {
     }
   });
 
+  it('verifies a split-only decision without the legacy fields', () => {
+    const { payload } = loadFixture<{ payload: VerifiedFoilToken }>('sealed-token/vector.v2.bot.json');
+    const { verdict: _verdict, risk_score: _riskScore, manipulation: _manipulation, ...decision } = payload.decision;
+    const splitOnly: VerifiedFoilToken = { ...payload, decision };
+
+    const token = verifyFoilToken(sealLegacyToken(JSON.stringify(splitOnly), 'sk_live_split_only'), 'sk_live_split_only');
+    expect(token).toEqual(splitOnly);
+    for (const field of ['verdict', 'risk_score', 'manipulation']) {
+      expect(token.decision).not.toHaveProperty(field);
+    }
+    expect(token.decision.verdict).toBeUndefined();
+    expect(token.decision.automation).toEqual({ verdict: 'bot', score: 97 });
+    expect(token.decision.anomaly?.level).toBe('elevated');
+  });
+
   it('returns a typed failure result for invalid tokens', () => {
     const fixture = loadFixture<{ token: string }>('sealed-token/invalid.json');
     const result = safeVerifyFoilToken(fixture.token, 'sk_live_fixture_secret');
