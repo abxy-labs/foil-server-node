@@ -51,11 +51,13 @@ await client.sessions.clearClientSession("sid_123");
 const userSessions = await client.sessions.list({ client_user_id: "user_123" });
 
 console.log(page.has_more, page.next_cursor);
-console.log(session.decision.risk_score, session.highlights[0]?.summary);
 console.log(session.decision.automation?.verdict, session.decision.anomaly?.level);
+console.log(session.highlights[0]?.summary);
 ```
 
-Decisions on session detail, the session list, fingerprint activity, sealed tokens and webhooks also carry `automation` and `anomaly` scores. The API omits these fields when split scores are disabled for your organization. When enabled, it returns `null` for an unavailable score.
+Decisions on session detail, the session list, fingerprint activity, sealed tokens and webhooks carry `automation` and `anomaly` scores. The API omits these fields when split scores are disabled for your organization. When enabled, it returns `null` for an unavailable score.
+
+The legacy decision fields are deprecated and typed as optional: `verdict`, `risk_score` and `manipulation`, the webhook decision's `score`, and `automation_status` and `risk_score` on session detail decisions. Foil leaves them out for organizations that receive only the automation and anomaly scores, which includes every organization created after this change. Read `automation` and `anomaly` instead.
 
 ### Evaluate a session
 
@@ -91,14 +93,14 @@ if (!result.ok) {
   return;
 }
 
-console.log(result.data.decision.verdict, result.data.decision.risk_score);
+console.log(result.data.decision.automation?.verdict, result.data.decision.anomaly?.level);
 ```
 
 ### Pagination
 
 ```ts
 for await (const session of client.sessions.iter({ search: "signup" })) {
-  console.log(session.id, session.latest_decision.verdict);
+  console.log(session.id, session.latest_decision.automation?.verdict);
 }
 ```
 

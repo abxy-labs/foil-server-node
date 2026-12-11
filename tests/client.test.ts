@@ -4,11 +4,13 @@ import { FoilApiError, FoilConfigurationError } from '../src/errors.js';
 import type {
   ApiKey,
   ApiErrorEnvelope,
+  Decision,
   Event,
   IssuedApiKey,
   Organization,
   ResourceEnvelope,
   ResourceListEnvelope,
+  SessionDecision,
   SessionDetail,
   SessionEvaluation,
   SessionSummary,
@@ -503,6 +505,101 @@ describe('automation and anomaly scores', () => {
     const page = await client.sessions.list();
     expect(page.items[0]!.latest_decision.automation?.score).toBe(94);
     expect(page.items[0]!.latest_decision.anomaly).toBeNull();
+  });
+});
+
+describe('split-only decisions', () => {
+  // Organizations that receive only the automation and anomaly scores get decisions without the legacy fields.
+  // These literals fail type-checking if the legacy fields become required again.
+  const splitOnlyDecision: Decision = {
+    event_id: 'evt_23456789abcdefghjkmnpqrstv',
+    phase: 'behavioral',
+    is_provisional: false,
+    automation: { verdict: 'human', score: 9 },
+    anomaly: {
+      level: 'clean',
+      score: 3,
+      device: { level: 'clean', score: 3 },
+      network: { level: 'clean', score: 2 },
+    },
+    evaluation_duration_ms: 142,
+    evaluated_at: '2026-03-24T20:00:05.000Z',
+  };
+  const splitOnlySessionDecision: SessionDecision = {
+    event_id: 'evt_23456789abcdefghjkmnpqrstv',
+    evaluation_phase: 'behavioral',
+    decision_status: 'final',
+    automation: { verdict: 'bot', score: 94 },
+    anomaly: null,
+    evaluated_at: '2026-03-24T20:00:05.000Z',
+  };
+
+  function expectNoLegacyFields(decision: object, fields: string[]) {
+    for (const field of fields) {
+      expect(decision).not.toHaveProperty(field);
+    }
+  }
+
+  it('reads a split-only session detail', async () => {
+    const fixture = loadFixture<ResourceEnvelope<SessionDetail>>('api/sessions/detail-split-only.json');
+    const fetch = createFetchMock(() => jsonResponse(fixture));
+    const client = new Foil({ secretKey: 'sk_live_test', fetch });
+
+    for (const session of [
+      await client.sessions.get('sid_0123456789abcdefghjkmnpqrs'),
+      await client.sessions.attachClientUser('sid_0123456789abcdefghjkmnpqrs', 'user_123'),
+    ]) {
+      expect(session).toEqual(fixture.data);
+      expect(session.decision.automation).toEqual({ verdict: 'bot', score: 94 });
+      expect(session.decision.anomaly?.device.reasons?.[0]?.key).toBe('tampering');
+      expect(session.decision.automation_status).toBeUndefined();
+      expect(session.decision.risk_score).toBeUndefined();
+      expect(session.previous_decisions.length).toBeGreaterThan(0);
+      for (const decision of [session.decision, ...session.previous_decisions]) {
+        expectNoLegacyFields(decision, ['automation_status', 'risk_score']);
+        expect(decision.automation).toBeTruthy();
+        expect(decision.anomaly).toBeTruthy();
+      }
+    }
+  });
+
+  it('reads a split-only session list', async () => {
+    const fixture = loadFixture<ResourceListEnvelope<SessionSummary>>('api/sessions/list-split-only.json');
+    const fetch = createFetchMock(() => jsonResponse({ ...fixture, pagination: { ...fixture.pagination, has_more: false } }));
+    const client = new Foil({ secretKey: 'sk_live_test', fetch });
+
+    const page = await client.sessions.list();
+    expect(page.items).toEqual(fixture.data);
+    const decision = page.items[0]!.latest_decision;
+    expectNoLegacyFields(decision, ['verdict', 'risk_score', 'manipulation']);
+    expect(decision.verdict).toBeUndefined();
+    expect(decision.automation).toEqual({ verdict: 'human', score: 9 });
+    expect(decision.anomaly?.level).toBe('clean');
+
+    const items: SessionSummary[] = [];
+    for await (const item of client.sessions.iter()) items.push(item);
+    expect(items.map((item) => item.latest_decision)).toEqual([decision]);
+  });
+
+  it('reads split-only fingerprint activity decisions', async () => {
+    const fixture = loadFixture<ResourceEnvelope<VisitorFingerprintDetail>>('api/fingerprints/detail.json');
+    for (const activity of fixture.data.activity.sessions) {
+      activity.decision = { ...splitOnlyDecision, event_id: activity.decision.event_id };
+    }
+    const fetch = createFetchMock(() => jsonResponse(fixture));
+    const client = new Foil({ secretKey: 'sk_live_test', fetch });
+
+    const fingerprint = await client.fingerprints.get('vid_456789abcdefghjkmnpqrstvwx');
+    expect(fingerprint).toEqual(fixture.data);
+    for (const activity of fingerprint.activity.sessions) {
+      expectNoLegacyFields(activity.decision, ['verdict', 'risk_score', 'manipulation']);
+      expect(activity.decision.automation?.verdict).toBe('human');
+    }
+  });
+
+  it('types split-only decisions without the legacy fields', () => {
+    expectNoLegacyFields(splitOnlyDecision, ['verdict', 'risk_score', 'manipulation']);
+    expectNoLegacyFields(splitOnlySessionDecision, ['automation_status', 'risk_score']);
   });
 });
 

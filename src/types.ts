@@ -59,11 +59,14 @@ export interface ApiErrorEnvelope {
 
 export interface Decision {
   event_id: string;
-  verdict: 'bot' | 'human' | 'inconclusive';
-  risk_score: number;
+  /** @deprecated The legacy verdict. Absent for organizations that receive only the automation and anomaly scores, which includes every organization created after this change. Read `automation` and `anomaly` instead. */
+  verdict?: 'bot' | 'human' | 'inconclusive';
+  /** @deprecated The legacy risk score, 0-100. Absent for organizations that receive only the automation and anomaly scores, which includes every organization created after this change. Read `automation` and `anomaly` instead. */
+  risk_score?: number;
   phase: 'snapshot' | 'behavioral' | null;
   is_provisional: boolean | null;
-  manipulation: {
+  /** @deprecated The legacy manipulation assessment, or `null` when Foil has none. Absent for organizations that receive only the automation and anomaly scores, which includes every organization created after this change. Read `automation` and `anomaly` instead. */
+  manipulation?: {
     score: number | null;
     verdict: 'none' | 'low' | 'medium' | 'high' | null;
   } | null;
@@ -287,8 +290,10 @@ export interface SessionHighlight {
 /** The decision on a session detail from `sessions.get`. */
 export interface SessionDecision {
   event_id: string;
-  automation_status: 'automated' | 'human' | 'uncertain';
-  risk_score: number;
+  /** @deprecated The legacy verdict. Absent for organizations that receive only the automation and anomaly scores, which includes every organization created after this change. Read `automation` and `anomaly` instead. */
+  automation_status?: 'automated' | 'human' | 'uncertain';
+  /** @deprecated The legacy risk score, 0-100. Absent for organizations that receive only the automation and anomaly scores, which includes every organization created after this change. Read `automation` and `anomaly` instead. */
+  risk_score?: number;
   evaluation_phase: 'snapshot' | 'behavioral' | null;
   decision_status: 'preliminary' | 'final';
   /** The automation score. Absent or `null` when the decision has none. */
@@ -861,10 +866,14 @@ export interface SessionResultPersistedPayload {
   session: { id: string };
   event: Record<string, unknown>;
   decision: {
-    verdict: 'bot' | 'human' | 'inconclusive';
-    risk_score: number;
-    score: number;
-    manipulation: { score: number | null; verdict: string | null } | null;
+    /** @deprecated The legacy verdict. Absent for organizations that receive only the automation and anomaly scores, which includes every organization created after this change. Read `automation` and `anomaly` instead. */
+    verdict?: 'bot' | 'human' | 'inconclusive';
+    /** @deprecated The legacy risk score, 0-100. Absent for organizations that receive only the automation and anomaly scores, which includes every organization created after this change. Read `automation` and `anomaly` instead. */
+    risk_score?: number;
+    /** @deprecated The legacy risk score, 0-1. Absent for organizations that receive only the automation and anomaly scores, which includes every organization created after this change. Read `automation` and `anomaly` instead. */
+    score?: number;
+    /** @deprecated The legacy manipulation assessment, or `null` when Foil has none. Absent for organizations that receive only the automation and anomaly scores, which includes every organization created after this change. Read `automation` and `anomaly` instead. */
+    manipulation?: { score: number | null; verdict: string | null } | null;
     /** The automation score. Absent or `null` when the decision has none. */
     automation?: AutomationScore | null;
     /** The anomaly score. Absent or `null` when the decision has none. */
