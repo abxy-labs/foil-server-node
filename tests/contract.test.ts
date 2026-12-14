@@ -140,22 +140,22 @@ describe('server SDK contract', () => {
     expect(schemas.CollectBatchResponse).toBeUndefined();
   });
 
-  it('keeps the legacy decision fields optional and deprecated for split-only organizations', () => {
+  it('leaves the deprecated decision fields out of the spec', () => {
     const schemas = spec.components.schemas;
     const webhookDecision = (schemas.SessionResultPersistedPayload.properties?.decision ?? {}) as {
       required?: string[];
-      properties?: Record<string, { deprecated?: boolean }>;
+      properties?: Record<string, unknown>;
     };
-    const legacy: Array<[string, { required?: string[]; properties?: Record<string, unknown> }, string[]]> = [
+    const deprecated: Array<[string, { required?: string[]; properties?: Record<string, unknown> }, string[]]> = [
       ['Decision', schemas.Decision, ['verdict', 'risk_score', 'manipulation']],
       ['SessionDetailDecision', schemas.SessionDetailDecision, ['automation_status', 'risk_score']],
       ['SessionResultPersistedPayload.decision', webhookDecision, ['verdict', 'risk_score', 'score', 'manipulation']],
     ];
 
-    for (const [name, schema, fields] of legacy) {
+    for (const [name, schema, fields] of deprecated) {
       for (const field of fields) {
         expect(schema.required ?? [], `${name}.${field}`).not.toContain(field);
-        expect((schema.properties?.[field] as { deprecated?: boolean } | undefined)?.deprecated, `${name}.${field}`).toBe(true);
+        expect(schema.properties?.[field], `${name}.${field}`).toBeUndefined();
       }
     }
   });

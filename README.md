@@ -55,9 +55,7 @@ console.log(session.decision.automation?.verdict, session.decision.anomaly?.leve
 console.log(session.highlights[0]?.summary);
 ```
 
-Decisions on session detail, the session list, fingerprint activity, sealed tokens and webhooks carry `automation` and `anomaly` scores. The API omits these fields when split scores are disabled for your organization. When enabled, it returns `null` for an unavailable score.
-
-The legacy decision fields are deprecated and typed as optional: `verdict`, `risk_score` and `manipulation`, the webhook decision's `score`, and `automation_status` and `risk_score` on session detail decisions. Foil leaves them out for organizations that receive only the automation and anomaly scores, which includes every organization created after this change. Read `automation` and `anomaly` instead.
+Every decision carries two scores. `automation` says whether a person or automation drove the session, with a `verdict` of `human`, `bot` or `inconclusive` and a `score` from 0 to 100. `anomaly` says how unusual the device and network look, with a `level` of `clean`, `notice`, `elevated` or `high_risk`, a `score`, and a `device` and `network` side. You find them on session detail, the session list, fingerprint activity, sealed tokens and webhooks. A score is `null` when Foil has no score for that decision. The session list's `verdict` filter matches `automation.verdict`.
 
 ### Evaluate a session
 
