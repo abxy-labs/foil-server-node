@@ -44,9 +44,9 @@
     "check": "npm run typecheck && npm run test && npm run build && npm run test:packaging"
   },
   "devDependencies": {
-    "@types/node": "^24.6.1",
+    "@types/node": "^24.19.5",
     "tsup": "^9.0.0",
-    "typescript": "^6.0.3",
-    "vitest": "^4.1.0"
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
   }
 }

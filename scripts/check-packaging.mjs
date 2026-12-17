@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import ts from 'typescript';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -17,21 +18,17 @@ for (const mod of [esm, cjs]) {
 }
 
 // Type-check the published declarations the way a consumer on NodeNext resolution
-// sees them, from both an ES module and a CommonJS module.
-const consumers = ['consumer.mts', 'consumer.cts'].map((name) => path.join(__dirname, 'packaging', name));
-const program = ts.createProgram(consumers, {
-  module: ts.ModuleKind.NodeNext,
-  moduleResolution: ts.ModuleResolutionKind.NodeNext,
-  strict: true,
-  noEmit: true,
-  types: ['node'],
+// sees them, from both an ES module and a CommonJS module. TypeScript 7 has no
+// JavaScript compiler API, so this runs the package's own tsc on a consumer project.
+const typescriptManifestPath = require.resolve('typescript/package.json');
+const typescriptManifest = JSON.parse(readFileSync(typescriptManifestPath, 'utf8'));
+const tsc = path.join(path.dirname(typescriptManifestPath), typescriptManifest.bin.tsc);
+const result = spawnSync(process.execPath, [tsc, '-p', path.join(__dirname, 'packaging', 'tsconfig.json'), '--pretty'], {
+  stdio: 'inherit',
 });
-const diagnostics = ts.getPreEmitDiagnostics(program);
-if (diagnostics.length > 0) {
-  console.error(ts.formatDiagnosticsWithColorAndContext(diagnostics, {
-    getCanonicalFileName: (fileName) => fileName,
-    getCurrentDirectory: () => process.cwd(),
-    getNewLine: () => '\n',
-  }));
-  process.exit(1);
+if (result.error) {
+  throw result.error;
+}
+if (result.status !== 0) {
+  process.exit(result.status ?? 1);
 }
