@@ -84,7 +84,7 @@ function buildUrl(baseUrl: string, path: string, query?: Record<string, QueryVal
   const url = new URL(path, baseUrl);
   if (query) {
     for (const [key, value] of Object.entries(query)) {
-      if (value === undefined || value === null || value === '') continue;
+      if (value === undefined || value === null) continue;
       url.searchParams.set(key, String(value));
     }
   }
@@ -163,7 +163,13 @@ class HttpClient {
       });
 
       const text = await response.text();
-      const payload = text ? JSON.parse(text) as unknown : null;
+      let payload: unknown = null;
+      try {
+        if (text) payload = JSON.parse(text);
+      } catch (error) {
+        // An intermediary can return plain text. Preserve its HTTP failure below.
+        if (!(error instanceof SyntaxError)) throw error;
+      }
 
       if (!response.ok) {
         const requestId = response.headers.get('x-request-id');
@@ -191,20 +197,16 @@ class HttpClient {
         });
       }
 
-      return payload as T;
-    } catch (error) {
-      if (error instanceof FoilApiError) {
-        throw error;
-      }
-      if (error instanceof SyntaxError) {
+      if (!payload || typeof payload !== 'object' || !('data' in payload) || payload.data == null) {
         throw new FoilApiError({
-          status: 500,
+          status: response.status,
           code: 'response.invalid_json',
-          message: 'Foil API returned invalid JSON.',
-          body: undefined,
+          message: 'Foil API returned an invalid response envelope.',
+          request_id: response.headers.get('x-request-id'),
+          body: payload,
         });
       }
-      throw error;
+      return payload as T;
     } finally {
       cleanup();
     }
