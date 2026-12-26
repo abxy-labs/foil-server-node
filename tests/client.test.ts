@@ -658,3 +658,29 @@ describe('feedback', () => {
     expect(calls).toBe(9);
   });
 });
+
+describe('response and query handling', () => {
+  it('keeps explicit empty exact filters for API validation', async () => {
+    const fetch = createFetchMock(() => Response.json({ data: [], pagination: { limit: 1, has_more: false } }));
+    const client = new Foil({ secretKey: 'test', fetch });
+    for (const field of ['client_user_id', 'client_application_id', 'client_session_id']) {
+      await client.sessions.list({ [field]: '' });
+      expect(new URL(String(fetch.mock.calls.at(-1)?.[0])).search).toBe('?' + field + '=');
+    }
+  });
+
+  it('preserves HTTP metadata on non-JSON failures', async () => {
+    const fetch = createFetchMock(() => new Response('Busy', {
+      status: 429, headers: { 'Retry-After': '30', 'X-Request-ID': 'test' },
+    }));
+    await expect(new Foil({ secretKey: 'test', fetch }).sessions.list()).rejects.toMatchObject({
+      status: 429, request_id: 'test', retry_after: 30,
+    });
+  });
+
+  it.each(['', 'null', '{}', 'broken'])('rejects missing session data in %j', async (body) => {
+    const fetch = createFetchMock(() => new Response(body));
+    await expect(new Foil({ secretKey: 'test', fetch }).sessions.get('sid_example'))
+      .rejects.toMatchObject({ code: 'response.invalid_json' });
+  });
+});
