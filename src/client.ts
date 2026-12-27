@@ -47,6 +47,7 @@ const SDK_CLIENT_HEADER = '@abxy/foil-server';
 type QueryValue = string | number | boolean | undefined | null;
 
 interface RequestConfig {
+  list?: boolean;
   path: string;
   method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   query?: Record<string, QueryValue>;
@@ -145,6 +146,14 @@ function missingSecretKeyError(): FoilConfigurationError {
   );
 }
 
+function validPage(payload: object, cursor: QueryValue): boolean {
+  const { data, pagination } = payload as Partial<ResourceListEnvelope<unknown>>;
+  if (!Array.isArray(data) || !pagination || !Number.isInteger(pagination.limit)
+      || typeof pagination.has_more !== 'boolean') return false;
+  const next = pagination.next_cursor;
+  return !pagination.has_more || (typeof next === 'string' && next.trim() !== '' && next !== cursor);
+}
+
 class HttpClient {
   constructor(private readonly options: ResolvedOptions) {}
 
@@ -197,7 +206,8 @@ class HttpClient {
         });
       }
 
-      if (!payload || typeof payload !== 'object' || !('data' in payload) || payload.data == null) {
+      if (!payload || typeof payload !== 'object' || !('data' in payload) || payload.data == null
+          || (config.list && !validPage(payload, config.query?.cursor))) {
         throw new FoilApiError({
           status: response.status,
           code: 'response.invalid_json',
@@ -313,7 +323,7 @@ export class Foil {
     const resource = async <T>(config: RequestConfig) =>
       (await this.http.request<ResourceEnvelope<T>>(config)).data;
     const list = async <T>(path: string, { signal, ...query }: FeedbackListParams) =>
-      normalizeListEnvelope(await this.http.request<ResourceListEnvelope<T>>({ path, signal, query }));
+      normalizeListEnvelope(await this.http.request<ResourceListEnvelope<T>>({ list: true, path, signal, query }));
 
     this.feedback = {
       create: (body, options) => resource({ path: feedbackPath, method: 'POST', body, signal: options?.signal }),
@@ -333,6 +343,7 @@ export class Foil {
       list: async (params = {}) => {
         const { signal, ...query } = params;
         const response = await this.http.request<ResourceListEnvelope<SessionSummary>>({
+          list: true,
           path: '/v1/sessions',
           query,
           signal,
@@ -425,6 +436,7 @@ export class Foil {
       list: async (params = {}) => {
         const { signal, ...query } = params;
         const response = await this.http.request<ResourceListEnvelope<VisitorFingerprintSummary>>({
+          list: true,
           path: '/v1/fingerprints',
           query,
           signal,
@@ -486,6 +498,7 @@ export class Foil {
         list: async (organizationId, params = {}) => {
           const { signal, ...query } = params;
           const response = await this.http.request<ResourceListEnvelope<ApiKey>>({
+            list: true,
             path: `/v1/organizations/${encodeURIComponent(organizationId)}/api-keys`,
             query,
             signal,
@@ -524,6 +537,7 @@ export class Foil {
     this.webhooks = {
       listEndpoints: async (organizationId, options = {}) => {
         const response = await this.http.request<ResourceListEnvelope<WebhookEndpoint>>({
+          list: true,
           path: `/v1/organizations/${encodeURIComponent(organizationId)}/webhooks/endpoints`,
           signal: options.signal,
         });
@@ -576,6 +590,7 @@ export class Foil {
       listEvents: async (organizationId, params = {}) => {
         const { signal, ...query } = params;
         const response = await this.http.request<ResourceListEnvelope<Event>>({
+          list: true,
           path: `/v1/organizations/${encodeURIComponent(organizationId)}/events`,
           query,
           signal,

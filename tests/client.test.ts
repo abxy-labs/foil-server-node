@@ -684,3 +684,57 @@ describe('response and query handling', () => {
       .rejects.toMatchObject({ code: 'response.invalid_json' });
   });
 });
+
+
+function client(...pages: unknown[]) {
+  return new Foil({
+    secretKey: 'fixture',
+    fetch: (async () => {
+      if (!pages.length) throw new Error('fixture exhausted');
+      return Response.json(pages.shift(), { headers: { 'x-request-id': 'fixture' } });
+    }) as typeof fetch,
+  });
+}
+
+function page(id: string, more: boolean, cursor?: string) {
+  return { data: [{ id }], pagination: { limit: 1, has_more: more, next_cursor: cursor } };
+}
+
+async function walk(foil: Foil) {
+  const ids = [];
+  for await (const row of foil.sessions.iter()) {
+    ids.push(row.id);
+    if (ids.length === 3) break;
+  }
+  return ids;
+}
+
+it('control valid pagination yields both items', async () => {
+  expect(await walk(client(page('a', true, 'next'), page('b', false)))).toEqual(['a', 'b']);
+});
+it('list missing pagination produces a structured error', async () => {
+  await expect(client({ data: [] }).sessions.list()).rejects.toMatchObject({
+    name: 'FoilApiError',
+    request_id: 'fixture',
+  });
+});
+it('missing continuation cannot silently end iteration', async () => {
+  await expect(walk(client(page('a', true)))).rejects.toBeInstanceOf(FoilApiError);
+});
+it('a repeated continuation must stop with an error before replaying a page', async () => {
+  await expect(
+    walk(client(page('a', true, 'next'), page('b', true, 'next'), page('b', true, 'next'))),
+  ).rejects.toBeInstanceOf(FoilApiError);
+});
+
+it('preserves native key targets on create and read', async () => {
+  const fetch = createFetchMock((_input, init) => {
+    expect(JSON.parse(String(init?.body))).toMatchObject({ client_target: 'native-ios' });
+    return jsonResponse({ data: { client_target: 'native-ios' } });
+  });
+  const foil = new Foil({ secretKey: 'fixture', fetch });
+  const key = await foil.organizations.apiKeys.create('org', {
+    name: 'App', type: 'publishable', client_target: 'native-ios',
+  });
+  expect(key.client_target).toBe('native-ios');
+});

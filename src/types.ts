@@ -707,6 +707,7 @@ export interface Organization {
 }
 
 export interface ApiKey {
+  client_target?: 'browser' | 'native-ios' | 'native-android' | null;
   object: 'api_key';
   id: string;
   type: 'publishable' | 'secret';
@@ -766,6 +767,7 @@ export interface UpdateOrganizationRequest extends RequestOptions {
 }
 
 export interface CreateApiKeyRequest extends RequestOptions {
+  client_target?: 'browser' | 'native-ios' | 'native-android';
   name: string;
   type?: 'publishable' | 'secret';
   environment?: 'live' | 'test';
