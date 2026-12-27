@@ -284,6 +284,9 @@ export interface SessionHighlight {
   effect: 'increases_risk' | 'reduces_risk' | 'context';
   importance: 'high' | 'medium' | 'low';
   summary: string;
+  /** A second line that explains the summary, or null when there is nothing to add. */
+  detail: string | null;
+  /** The signals the finding rests on. Absent when it rests on none. */
   evidence?: SessionHighlightEvidence[];
 }
 
