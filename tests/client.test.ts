@@ -726,3 +726,15 @@ it('a repeated continuation must stop with an error before replaying a page', as
     walk(client(page('a', true, 'next'), page('b', true, 'next'), page('b', true, 'next'))),
   ).rejects.toBeInstanceOf(FoilApiError);
 });
+
+it('preserves native key targets on create and read', async () => {
+  const fetch = createFetchMock((_input, init) => {
+    expect(JSON.parse(String(init?.body))).toMatchObject({ client_target: 'native-ios' });
+    return jsonResponse({ data: { client_target: 'native-ios' } });
+  });
+  const foil = new Foil({ secretKey: 'fixture', fetch });
+  const key = await foil.organizations.apiKeys.create('org', {
+    name: 'App', type: 'publishable', client_target: 'native-ios',
+  });
+  expect(key.client_target).toBe('native-ios');
+});
