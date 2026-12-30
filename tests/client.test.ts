@@ -738,3 +738,20 @@ it('preserves native key targets on create and read', async () => {
   });
   expect(key.client_target).toBe('native-ios');
 });
+
+it('sends, clears and reads secret key IP limits and expiry', async () => {
+  const limits = { allowed_ips: ['203.0.113.0/24'], expires_at: '2027-06-30T00:00:00.000Z' };
+  const bodies: unknown[] = [];
+  const fetch = createFetchMock((_input, init) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    return jsonResponse({ data: limits });
+  });
+  const foil = new Foil({ secretKey: 'fixture', fetch });
+  const key = await foil.organizations.apiKeys.create('org', { name: 'Backend', type: 'secret', scopes: ['*'], ...limits });
+  await foil.organizations.apiKeys.update('org', 'key', { allowed_ips: [], expires_at: null });
+  expect(key).toMatchObject(limits);
+  expect(bodies).toEqual([
+    { name: 'Backend', type: 'secret', scopes: ['*'], ...limits },
+    { allowed_ips: [], expires_at: null },
+  ]);
+});

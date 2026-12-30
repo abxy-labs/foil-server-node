@@ -728,6 +728,10 @@ export interface ApiKey {
   rotated_at: string | null;
   revoked_at: string | null;
   grace_expires_at: string | null;
+  /** The IP addresses and CIDR ranges a secret key works from, or `null` when it works from any address. */
+  allowed_ips?: string[] | null;
+  /** When a secret key stops working, or `null` when it doesn't expire. */
+  expires_at?: string | null;
 }
 
 export interface IssuedApiKey extends ApiKey {
@@ -776,12 +780,20 @@ export interface CreateApiKeyRequest extends RequestOptions {
   environment?: 'live' | 'test';
   allowed_origins?: string[];
   scopes?: string[];
+  /** Secret keys only. Up to 100 IP addresses or CIDR ranges the key works from. An empty list or `null` means any address. */
+  allowed_ips?: string[] | null;
+  /** Secret keys only. A future RFC 3339 time with a time zone. `null` means the key doesn't expire. */
+  expires_at?: string | null;
 }
 
 export interface UpdateApiKeyRequest extends RequestOptions {
   name?: string;
   allowed_origins?: string[];
   scopes?: string[];
+  /** Secret keys only. Up to 100 IP addresses or CIDR ranges the key works from. An empty list or `null` means any address. */
+  allowed_ips?: string[] | null;
+  /** Secret keys only. A future RFC 3339 time with a time zone. `null` removes the expiry. */
+  expires_at?: string | null;
 }
 
 export type WebhookEventType = 'session.result.persisted';

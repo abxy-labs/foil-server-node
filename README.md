@@ -126,6 +126,14 @@ const created = await client.organizations.apiKeys.create("org_123", {
   type: "secret",
   environment: "live",
   scopes: ["sessions:list", "sessions:read"],
+  allowed_ips: ["203.0.113.0/24"],
+  expires_at: "2027-06-30T00:00:00Z",
+});
+
+// Remove the limits: the key works from any address and doesn't expire.
+await client.organizations.apiKeys.update("org_123", created.id, {
+  allowed_ips: [],
+  expires_at: null,
 });
 
 await client.organizations.apiKeys.revoke("org_123", created.id);
